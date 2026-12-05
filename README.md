@@ -4,6 +4,8 @@
 
 本仓库提供 Android ARM64 Root 模块及其源码，包含模块 WebUI、首页图标、分应用档位和深睡配置。上游控制端 APK 另见上游项目。
 
+交流群：1032437825
+
 ## 下载
 
 [下载 Soc智能龙频_游戏前台交还修复.zip](https://github.com/mryi66/socfreq-dragonfreq/releases/download/v2.5-beta6-dragonfreq/Soc._.zip)
