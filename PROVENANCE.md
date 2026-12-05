@@ -1,5 +1,6 @@
 # 文件来源与发布差异
 
+- 版本沿革：本项目是 Soc-Freqcap 的二次修改版，融合了 2.3 正式版的日用方案与 2.5 Beta 6（2.5B6）的深睡功能；[mryi66](https://github.com/mryi66) 随后在融合版上修复了部分 Bug，包括游戏前台交还问题。
 - 输入：`Soc智能龙频_游戏前台交还修复.zip`，SHA-256 `333122f4273a245757a74fd96be57b562ce95fe04c672e94a06ae04bbdb4d176`，模块版本 V2.5 Beta6 (`25014`)。
 - 上游对照：[Mess1on/Soc-Freqcap@3c96813](https://github.com/Mess1on/Soc-Freqcap/tree/3c9681321281d8c557fe490e3651cd82030c79ff)。输入 ZIP 的 37 个文件中，31 个与该提交同路径 blob 完全一致。其余为 `customize.sh`、`module.prop`、`socfreq.conf`、`socfreqd`、`webroot/api.sh` 和 `webroot/index.html`。字节差异不等同于历史基线或授权证明；上游许可变更的生效范围见原 `NOTICE.md`。
 - 守护源码从制作该 ZIP 的本地构建目录取得，原构建的 `socfreqd` 与 ZIP 内字节完全一致（SHA-256 `00a8fb34bfc2fcf3bdaee2b3cf8c9b4da13bad76732a06abc560e557de66fe49`）。`src/socfreqd.c` 保留原字节。移植后的构建脚本从源码编译全部对象，不提交原二进制。
