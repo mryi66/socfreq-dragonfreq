@@ -1,0 +1,13 @@
+/dist/
+/.zig-cache/
+/zig-cache/
+__pycache__/
+/tests/replay-*/
+*.o
+*.exe
+*.zip
+*.apk
+*.jks
+*.keystore
+.env
+.env.*
