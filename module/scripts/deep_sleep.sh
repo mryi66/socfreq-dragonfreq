@@ -282,21 +282,21 @@ ds_sms_pkg() {
     return 1
 }
 
-# 闹钟守卫：时钟/日历/待办类应用有 ALARM_GUARD_SEC 内要响的闹钟时，不进入深睡。
-# 按 Alarm{} 行里的包名/组件关键字识别，取 origWhen；只让路临近的一次。
+# 仅保护 AlarmManager 为各用户登记的下一次响铃；同一时钟应用也会安排普通后台任务。
 ds_alarm_soon() {
     local nows
     nows=$(now)
     timeout 3 dumpsys alarm 2>/dev/null | awk -v now="$nows" -v win="$ALARM_GUARD_SEC" '
-        /Alarm\{/ {
-            if (tolower($0) !~ /alarmclock|deskclock|calendar|reminder|todo|task/) next
-            if (!match($0, /origWhen[ =][0-9]+/)) next
-            s = substr($0, RSTART, RLENGTH)
-            sub(/^origWhen[ =]/, "", s)
-            t = s + 0
-            # 有的 ROM 打毫秒、有的打秒
-            if (t > 100000000000) t = t / 1000
-            if (t > now && t - now <= win) { f = 1; exit }
+        /^[[:space:]]*Next alarm clock information:[[:space:]]*$/ { clocks = 1; next }
+        clocks {
+            if ($1 !~ /^user:[0-9]+$/) exit
+            for (i = 2; i <= NF; i++) {
+                if ($i !~ /^time:[0-9]+$/) continue
+                t = substr($i, 6) + 0
+                if (t > 100000000000) t /= 1000
+                if (t > now && t - now <= win) { f = 1; exit }
+                break
+            }
         }
         END { exit !f }'
 }

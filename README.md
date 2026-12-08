@@ -8,7 +8,7 @@
 
 ## 下载
 
-[下载 Soc智能龙频_游戏前台交还修复.zip](https://github.com/mryi66/socfreq-dragonfreq/releases/download/v2.5-beta6-dragonfreq/Soc._.zip)
+[下载 Soc智能龙频_闹钟深睡误判修复.zip](https://github.com/mryi66/socfreq-dragonfreq/releases/download/v2.5-beta6-dragonfreq-alarm-fix/socfreq-dragonfreq-alarm-fix.zip)
 
 ## 构建和验证
 
