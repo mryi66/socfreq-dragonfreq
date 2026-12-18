@@ -931,6 +931,18 @@ struct policy {
   /* 最近一次模块写入的意图值和实际回读值。force 升帽前用它判断 */
   long last_cap;
   long last_got;
+  /* 动态封顶 scaling_max_freq 写入待确认（内核提交异步，立即回读可能是旧值）。
+     每簇独立记录：写前旧值/写入目标/确认截止/写入代次。 */
+  int  max_pend;
+  int  max_pend_gen;
+  int  max_gen;
+  int  max_pend_src;     /* 0=动态封顶快拍，1=常规巡检 */
+  int  max_pend_valid;   /* 登记后已看到的有效旧值次数，用于限制超时后的宽限 */
+  long max_pend_last_valid_ms; /* 上次计入旧值样本的时刻，同一采样周期去重 */
+  long max_pend_before;
+  long max_pend_target;
+  long max_pend_deadline_ms; /* 软期限：正常确认窗口 */
+  long max_pend_hard_ms;     /* 绝对期限：含调度迟到宽限，到期不再认领 */
   /* 上一次"写下去没生效"的目标与回读值。内核实际下限可能比 */
   long unreach_cap;
   long unreach_got;
@@ -6344,7 +6356,12 @@ static int cat_lookup(const char *pkg) {
 
 static long cap_with_cat(const struct policy *p, long want) {
   if (g_screen_off) return want;
-  if (p->cat_cap > 0) return p->cat_cap;
+  if (p->cat_cap > 0) {
+    /* 分类百分比算出的意图值可能落在两个真实频点之间；写入与确认统一
+       使用不超过该意图的最高可用频点，避免把内核吸收后的真实值误判成
+       第三方改写。没有可信频点表时 snap_freq 原样返回。 */
+    return snap_freq(p, p->cat_cap);
+  }
   return want;
 }
 
@@ -6360,7 +6377,8 @@ static void category_apply(const char *pkg) {
     g_pol[i].cat_cap = 0;
     int t = g_pol[i].tier & 3;
     int pct = cat >= 0 ? g_cat_cpu[cat][t] : 0;
-    if (pct > 0) g_pol[i].cat_cap = cap_from_pct(&g_pol[i], pct);
+    if (pct > 0)
+      g_pol[i].cat_cap = snap_freq(&g_pol[i], cap_from_pct(&g_pol[i], pct));
   }
 }
 
@@ -6575,6 +6593,151 @@ static long g_sup_reapply_at; /* 上次补写 boost/uclamp 的时刻 */
 /* 内核钳制记忆：写 max 被夹回（目标低于该簇实际下限）时记住回读值 */
 static long g_sup_stuck[MAX_POLICY];
 static long g_sup_stuck_at[MAX_POLICY];
+
+/* ── scaling_max_freq 写入待确认（异步回读补偿）──
+   写成功但立即读到写前旧值时登记 pending，下一拍再确认；每簇独立、带代次。
+   只有真正回读到 target 才更新 last_cap/last_got 并清对应退避；
+   一旦撤销/超时，不再凭旧记录认领当前值，厂商/平台更低上限原样保留。 */
+#define MAX_PEND_CONFIRM_MS 2000L
+#define MAX_PEND_GRACE_MS 4000L      /* 首次复核迟到/短暂读失败/5s 巡检的有限宽限 */
+#define MAX_PEND_GRACE_SAMPLES 3     /* 超软期限后最多容忍的旧值有效样本数 */
+#define MAX_PEND_SAMPLE_DEDUP_MS 500L /* 同轮巡检+快拍读同一旧值只计一次 */
+#define MAX_PEND_SRC_SUP 0
+#define MAX_PEND_SRC_PATROL 1
+static long vcap_backoff_sec(int fails);
+
+static void max_pending_drop(struct policy *p) {
+  p->max_gen++;
+  if (!p->max_gen) p->max_gen = 1;
+  p->max_pend = 0;
+  p->max_pend_gen = 0;
+  p->max_pend_src = 0;
+  p->max_pend_valid = 0;
+  p->max_pend_last_valid_ms = 0;
+  p->max_pend_before = 0;
+  p->max_pend_target = 0;
+  p->max_pend_deadline_ms = 0;
+  p->max_pend_hard_ms = 0;
+}
+
+static void max_pending_invalidate(int i) {
+  if (i < 0 || i >= MAX_POLICY) return;
+  max_pending_drop(&g_pol[i]);
+}
+
+static void max_pending_arm(int i, long before, long target, int src) {
+  if (i < 0 || i >= MAX_POLICY) return;
+  struct policy *p = &g_pol[i];
+  max_pending_drop(p);
+  p->max_pend = 1;
+  p->max_pend_src = src;
+  p->max_pend_valid = 0;
+  p->max_pend_last_valid_ms = 0;
+  p->max_pend_before = before;
+  p->max_pend_target = target;
+  long now = mono_ms();
+  p->max_pend_deadline_ms = now + MAX_PEND_CONFIRM_MS;
+  p->max_pend_hard_ms = now + MAX_PEND_CONFIRM_MS + MAX_PEND_GRACE_MS;
+  p->max_pend_gen = p->max_gen;
+}
+
+/* 每次读到 scaling_max_freq 后立刻调用，必须早于退避/跳过/own 判断。
+   返回 1=已确认上一笔目标；-1=窗口内仍等待（含暂时读失败、仍读到写前旧值）；
+   2=绝对期限已到且仍停在写前旧值（按真实平台限制处理）；0=无待确认或已撤销。 */
+static int max_pending_check(int i, long cur) {
+  if (i < 0 || i >= MAX_POLICY) return 0;
+  struct policy *p = &g_pol[i];
+  if (!p->max_pend) return 0;
+  if (p->max_pend_gen != p->max_gen) {
+    max_pending_drop(p);
+    return 0;
+  }
+  /* 交权/满血一律撤销；动态快拍记录还要求压制仍开启。
+     常规巡检自己的记录在关闭动态封顶/智能模式下继续有效，保留原退避语义。 */
+  if (!strcmp(g_state, "game") || !strcmp(g_state, "full") ||
+      (p->max_pend_src == MAX_PEND_SRC_SUP && !suppress_on())) {
+    max_pending_drop(p);
+    return 0;
+  }
+  long now = mono_ms();
+  if (cur <= 0) {
+    /* 暂时读失败不能当成写入未生效，保留记录等下一次有效采样；
+       但绝对期限仍然生效，不会无限等待。 */
+    if (now <= p->max_pend_hard_ms) return -1;
+    max_pending_drop(p);
+    return 0;
+  }
+  if (cur == p->max_pend_target) {
+    if (now <= p->max_pend_deadline_ms ||
+        (now <= p->max_pend_hard_ms &&
+         p->max_pend_valid <= MAX_PEND_GRACE_SAMPLES)) {
+      long target = p->max_pend_target;
+      p->last_cap = target;
+      p->last_got = cur;
+      g_sup_stuck[i] = 0;
+      g_sup_stuck_at[i] = 0;
+      if (p->unreach_cap == target) {
+        p->unreach_cap = 0;
+        p->unreach_got = 0;
+        p->unreach_at = 0;
+      }
+      max_pending_drop(p);
+      return 1;
+    }
+    /* 超过绝对期限才第一次读到目标：不再凭陈旧目标认领 */
+    max_pending_drop(p);
+    return 0;
+  }
+  if (cur == p->max_pend_before) {
+    /* 同一 policy 同一次写入，巡检和快拍可能在同一采样周期各读一次；
+       旧值样本按时间间隔去重，避免重复计数提前耗尽宽限。 */
+    int count_old = !p->max_pend_last_valid_ms ||
+                    now - p->max_pend_last_valid_ms >= MAX_PEND_SAMPLE_DEDUP_MS;
+    if (now <= p->max_pend_deadline_ms) {
+      if (count_old) {
+        p->max_pend_valid++;
+        p->max_pend_last_valid_ms = now;
+      }
+      return -1;
+    }
+    if (now <= p->max_pend_hard_ms) {
+      if (!count_old) return -1;  /* 同采样周期重复读：既不计数也不耗尽期限 */
+      if (p->max_pend_valid < MAX_PEND_GRACE_SAMPLES) {
+        p->max_pend_valid++;
+        p->max_pend_last_valid_ms = now;
+        return -1;
+      }
+    }
+    /* 绝对期限已到仍停在写前旧值：这才按真实平台限制退避，保留更低值。 */
+    long before = p->max_pend_before;
+    long target = p->max_pend_target;
+    long nows = mono_sec();
+    if (target < before) {
+      g_sup_stuck[i] = cur;
+      g_sup_stuck_at[i] = nows;
+      p->unreach_cap = target;
+      p->unreach_got = cur;
+      p->unreach_at = nows;
+    } else if (target > before) {
+      p->unreach_cap = target;
+      p->unreach_got = cur;
+      p->unreach_at = nows;
+      int f = (cur != p->vcap) ? 1 : p->vcap_fails + 1;
+      long w = vcap_backoff_sec(f);
+      p->vcap = cur;
+      p->vcap_fails = f;
+      p->vcap_at = nows + w;
+      log("%s 平台帽 %ld（目标 %ld 写不上去），%ld 秒后重探",
+          p->name, cur, target, w);
+    }
+    max_pending_drop(p);
+    return 2;
+  }
+  /* 第三个值：平台限制或外部改写，撤销本次认领并保留它 */
+  max_pending_drop(p);
+  return 0;
+}
+
 
 static int sup_floor(void) { return sup_power() ? 70 : 75; }
 
@@ -6815,6 +6978,7 @@ static void floor_commit(int i, long target, int soft, long now);
 
 /* 退出压制，只清标志与还原下限，不动天花板 */
 static void sup_cancel(void) {
+  for (int i = 0; i < g_npol && i < MAX_POLICY; i++) max_pending_invalidate(i);
   g_sup_level = 0;
   g_sup_fall_n = 0;
   g_sup_up_n = 0;
@@ -6847,7 +7011,7 @@ static void sup_exit(void) {
       if (!write_journaled(NODES_JOURNAL, path, want)) {
         long got = read_num(path);
         g_pol[i].last_cap = want;
-        g_pol[i].last_got = got > 0 ? got : want;
+        g_pol[i].last_got = got > 0 ? got : 0;
         be_apply_max(&g_pol[i], want);
       }
     }
@@ -6956,10 +7120,19 @@ static void suppress_tick(void) {
     long want = cap_with_cat(&g_pol[i], sup_cap_for(&g_pol[i]));
     snprintf(path, sizeof path, "%s/scaling_max_freq", g_pol[i].dir);
     long cur = read_num(path);
+    /* 先复核上一笔成功写入：异步回读的旧值不能当成新上限已生效，
+       也不能让旧 last_got 把后续升档永久挡在 own 判断外。 */
+    int pend = max_pending_check(i, cur);
+    int pend_wait = pend < 0;
     /* 回读值不等于当初写不进去的那个值，或已经达到目标：退避前提已消失。 */
     if (g_sup_stuck[i] && cur > 0 &&
         (cur != g_sup_stuck[i] || cur == want))
       g_sup_stuck[i] = 0;
+    if (pend_wait) {
+      /* 窗口内仍读到写前旧值：不重复写同一目标，也不据此升档。 */
+      if (want == g_pol[i].max_pend_target) continue;
+      if (cur > 0 && cur < want) continue;
+    }
     if (g_sup_stuck[i] && want <= g_sup_stuck[i] &&
         nows - g_sup_stuck_at[i] < 600)
       continue;                              /* 已知写不进去：退避 */
@@ -6992,16 +7165,35 @@ static void suppress_tick(void) {
           continue;
         }
       }
+      /* 同簇新写入前先作废旧待确认，防止迟到的旧确认盖掉新目标 */
+      max_pending_invalidate(i);
       if (!write_journaled(NODES_JOURNAL, path, want)) {
         long got = read_num(path);
-        if (got == cur && got != want) {     /* 写了没动：被内核夹住 */
-          g_sup_stuck[i] = got;
-          g_sup_stuck_at[i] = nows;
-        } else {
-          g_sup_stuck[i] = 0;                /* 写进去了（或值变了） */
-        }
         g_pol[i].last_cap = want;
-        g_pol[i].last_got = got > 0 ? got : want;
+        if (got > 0 && got == want) {
+          /* 立即读到目标：按已确认成功处理 */
+          g_sup_stuck[i] = 0;
+          g_sup_stuck_at[i] = 0;
+          g_pol[i].last_got = got;
+        } else if (got > 0 && got == cur && got != want) {
+          /* 写成功但立即读到写前旧值：登记待确认，下一拍复核 */
+          g_sup_stuck[i] = 0;
+          g_sup_stuck_at[i] = 0;
+          g_pol[i].last_got = got;
+          max_pending_arm(i, cur, want, MAX_PEND_SRC_SUP);
+        } else if (got > 0) {
+          /* 第三个有效值：平台限制或外部改写，不认作模块目标 */
+          g_sup_stuck[i] = 0;
+          g_sup_stuck_at[i] = 0;
+          g_pol[i].last_got = got;
+        } else {
+          /* 写成功但立即读失败：同样登记待确认，由下一次有效采样复核；
+             不能靠 got>0?got:want 伪造已确认所有权，也不能直接放弃。 */
+          g_sup_stuck[i] = 0;
+          g_sup_stuck_at[i] = 0;
+          g_pol[i].last_got = 0;
+          max_pending_arm(i, cur, want, MAX_PEND_SRC_SUP);
+        }
         be_apply_max(&g_pol[i], want);
       } else {
         /* 内核直接拒写（例如平台下限仍高于目标）：按当前帽退避，别每拍重试 */
@@ -7721,13 +7913,19 @@ void limiter_tick(void) {
         if (want <= 0) continue;
         char path[256];
         snprintf(path, sizeof path, "%s/scaling_max_freq", g_pol[i].dir);
-        if (read_num(path) != want)
+        if (read_num(path) != want) {
+          max_pending_invalidate(i);
           write_journaled(NODES_JOURNAL, path, want);
+        }
       }
       log("辅助调速器：已交还，上限恢复常态封顶");
       was_active = 0;
     }
     return;
+  }
+  if (!was_active) {
+    /* 调速器接管 max：清掉动态封顶遗留的待确认记录 */
+    for (int i = 0; i < g_npol && i < MAX_POLICY; i++) max_pending_invalidate(i);
   }
   was_active = 1;
 
@@ -7841,6 +8039,7 @@ void limiter_tick(void) {
         write_journaled(NODES_JOURNAL, mpath, want_min);
     }
     if (want == now_max) continue;
+    max_pending_invalidate(i);
     if (!write_journaled(NODES_JOURNAL, path, want)) {
       g_pol[i].last_cap = want;
       g_pol[i].last_got = read_num(path);
@@ -7871,13 +8070,19 @@ static void caps_patrol(int force) {
     long cur;
     snprintf(path, sizeof path, "%s/scaling_max_freq", g_pol[i].dir);
     cur = read_num(path);
+    /* 先复核动态封顶留下的待确认写入，再走本巡检原有的升档保护。 */
+    int pend = max_pending_check(i, cur);
+    int pend_wait = pend < 0;
     /* 每拍都喂一次高水位：厂商临时压低不会改它，真的放宽会抬上去。 */
     if (cur > 0) vendor_max_observe(&g_pol[i], cur);
     if (cur < 0) {
-      /* 核心全离线时 policy 节点会读不到：静默跳过，回来那拍自动重压。 */
+      /* 核心全离线时 policy 节点会读不到：静默跳过，回来那拍自动重压。
+         首次读失败保留待确认（可能只是短暂抖动）；连续失败才当作离线撤销。 */
       if (!g_pol[i].offline) {
         g_pol[i].offline = 1;
         log("  %-8s 节点暂不可读（核心离线/热插拔），暂停写入", g_pol[i].name);
+      } else {
+        max_pending_invalidate(i);
       }
       continue;
     }
@@ -7888,6 +8093,8 @@ static void caps_patrol(int force) {
     long want = cap_with_cat(&g_pol[i], g_pol[i].cap);
     long now = mono_sec();
     int retest = 0;
+    /* 待确认窗口内仍读到写前旧值：不重复写同一目标，也不据此抬帽。 */
+    if (pend_wait && want == g_pol[i].max_pend_target) continue;
     /* 已知平台帽还在生效期：往上写只会被夹回来，这一拍直接按帽算。
        到点后必须真的再写一次；否则 cur 还是被压低的值，下面的
        “cur <= want 就跳过”会让重探永远不发生。 */
@@ -7952,6 +8159,7 @@ static void caps_patrol(int force) {
       }
     }
     if (cur == want) {          /* 写下去也不会变，别做无效写入 */
+      if (pend_wait) continue;  /* 不把写前旧读当成本轮新上限已生效的证据 */
       g_pol[i].last_cap = want;
       g_pol[i].last_got = cur;
       g_pol[i].unreach_cap = 0;
@@ -7959,44 +8167,21 @@ static void caps_patrol(int force) {
       g_pol[i].unreach_at = 0;
       continue;
     }
+    max_pending_invalidate(i);
     if (!write_journaled(NODES_JOURNAL, path, want)) {
       long got = read_num(path);
       g_pol[i].last_cap = want;
-      g_pol[i].last_got = got;
       be_apply_max(&g_pol[i], want);
-      if (got > 0 && got == cur && got != want) {
-        /* 写下去没动：内核真实下限比读到的 min 更高，记住这对值 */
-        if (force) {
-          char gov[32] = {0}, gp[256];
-          snprintf(gp, sizeof gp, "%s/scaling_governor", g_pol[i].dir);
-          if (!read_file(gp, gov, sizeof gov)) trim(gov);
-          log("  %-8s 上限 -> %ld%s%s", g_pol[i].name, got,
-              got < want ? "（厂商已压更低）" : "（写入未生效）",
-              (got >= want && is_vendor_gov(gov)) ? "，厂商调速器接管" : "");
-        }
-        else if (now - g_capfloor_log_at >= 600) {
-          g_capfloor_log_at = now;
-          log("%s 上限被内核夹在 %ld，按 %ld 生效", g_pol[i].name, got, got);
-        }
-        g_pol[i].unreach_cap = want;
-        g_pol[i].unreach_got = got;
-        g_pol[i].unreach_at = now;
-        /* 要往上、却被压在更低处 = 平台帽。学下来，按 5/15/60/180 秒退避重探，
-           不再每拍硬写（那只会刷"写入未生效"）。 */
-        if (got > 0 && got < want) {
-          int f = (got != g_pol[i].vcap) ? 1 : g_pol[i].vcap_fails + 1;
-          long w = vcap_backoff_sec(f);
-          g_pol[i].vcap = got;
-          g_pol[i].vcap_fails = f;
-          g_pol[i].vcap_at = now + w;
-          if (f == 1)
-            log("%s 平台帽 %ld（目标 %ld 写不上去），%ld 秒后重探",
-                g_pol[i].name, got, want, w);
-          else
-            log("%s 平台帽 %ld 仍未放开（第 %d 次），%ld 秒后再试",
-                g_pol[i].name, got, f, w);
-        }
+      if (got <= 0 || got == cur) {
+        /* 写成功但立即读失败/仍读到写前旧值：可能只是异步回读。
+           复用待确认逻辑，确认前不把它记成真实平台限制；
+           绝对期限到期仍停在旧值，才由 max_pending_check 按平台帽退避。 */
+        g_sup_stuck[i] = 0;
+        g_sup_stuck_at[i] = 0;
+        g_pol[i].last_got = got > 0 ? got : 0;
+        max_pending_arm(i, cur, want, MAX_PEND_SRC_PATROL);
       } else {
+        g_pol[i].last_got = got;
         g_pol[i].unreach_cap = 0;
         g_pol[i].unreach_got = 0;
         g_pol[i].unreach_at = 0;
@@ -8130,6 +8315,15 @@ static int reload_if_changed(uint64_t seen) {
   int prev_strategy = cfg.strategy;
   int prev_big_off = cfg.big_offline;
   int prev_dnd = cfg.game_dnd;
+  /* 配置变了：先按旧配置复核已落盘的待确认写入，再作废其余临时记录 */
+  for (int i = 0; i < g_npol && i < MAX_POLICY; i++) {
+    if (g_pol[i].max_pend) {
+      char path[256];
+      snprintf(path, sizeof path, "%s/scaling_max_freq", g_pol[i].dir);
+      max_pending_check(i, read_num(path));
+    }
+    max_pending_invalidate(i);
+  }
   load_cfg();
   wifi_ps_apply();
   if (prev_dnd != cfg.game_dnd) {
@@ -8168,6 +8362,8 @@ static void hand_back_full(const char *why) {
   log("→ %s", why);
   /* 先放掉 PPM/msm 第二道锁，否则 sysfs 写回硬件最高也会被厂商硬限压着。 */
   be_handback();
+  /* 交权是新的上限写入，先作废旧待确认，避免迟到的旧确认盖掉交还值 */
+  for (int i = 0; i < g_npol && i < MAX_POLICY; i++) max_pending_invalidate(i);
   for (int i = 0; i < g_npol; i++) {
     char path[256];
     snprintf(path, sizeof path, "%s/scaling_max_freq", g_pol[i].dir);
@@ -10261,6 +10457,16 @@ int main(int argc, char **argv) {
       if (had_cat) cat_changed = 1;
       apply_normal(caps_changed || adapt_changed || cat_changed || smart_changed);
       gpu_patrol();     /* 这一支提前 continue，不巡检的话 Boost 会把 40% 顶回去 */
+      /* 分应用专属档只有 5 秒一次巡检；写入若尚未确认，进长休眠前做两拍
+         有限复核，避免刚好越过确认期限导致退出专属档后卡在旧上限。 */
+      for (int k = 0; k < 2; k++) {
+        int any_pend = 0;
+        for (int i = 0; i < g_npol && i < MAX_POLICY; i++)
+          if (g_pol[i].max_pend) { any_pend = 1; break; }
+        if (!any_pend) break;
+        sleep(1);
+        caps_patrol(0);
+      }
       publish_status();
       sleep(cfg.strategy == 1 ? kSmartTickSec : cfg.interval);
       continue;

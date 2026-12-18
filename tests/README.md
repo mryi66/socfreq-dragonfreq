@@ -11,3 +11,9 @@ Run `python tests/run_regression.py` from the project root with a native GCC on 
 ## Implementation and boundaries
 
 The runner extracts source at run time, includes the daemon's main-loop body plus its selected foreground, profile, policy discovery and state transition functions in a native executable. Clocks, Android probes, high-level node actions and unrelated services are fixtures/spies. Test traces span full iterations including fast patrol after status publication. This verifies control flow and calls, not real HAL/sysfs writes, timing, actual Android dumpsys format variation, startup/cleanup or screen-off behavior. Each case has a new process to reset daemon static caches.
+
+## CPU ceiling regression
+
+Run `python tests/run_caps_regression.py` with Python 3.9+ and a native GCC. The runner compiles the real `caps_patrol()`, `suppress_tick()` and frequency selection functions against a simulated clock, CPU load and three in-memory policies. Every case starts a new process.
+
+The 12 cases check a four-second delay at five patrol offsets, transient read failures, protection of an external limit, retry backoff in fixed and smart modes, a delayed profile check and frequency rounding on category changes. They check effective maxima and write counts as well as the logical level. Android scheduling, the full foreground loop and hardware timing are outside this fixture.
