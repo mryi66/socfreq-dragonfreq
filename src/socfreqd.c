@@ -9414,7 +9414,15 @@ static void publish_status(void) {
 
 /* 清理                                                               */
 
+#ifndef SF_TEST
+#include "fas_session.h"
+#endif
+
 static void cleanup(void) {
+#ifndef SF_TEST
+  fas_leave();
+  if (g_have_lock) fas_restore();
+#endif
   str_restore_all(WIFI_PS_JOURNAL, "WiFi 省电");
   dnd_release();
   if (!g_have_lock) return;
@@ -9543,6 +9551,9 @@ static int acquire_lock(void) {
     if (stale) log("清理残留锁文件（上次非正常退出）");
   }
   g_lock_fd = fd;
+  /* The FAS guard keeps this across fork until CPU restoration. An exec'd
+   * helper (including timeout/dumpsys) must never keep the daemon locked. */
+  fcntl(fd, F_SETFD, FD_CLOEXEC);
   g_have_lock = 1;
   /* fd 故意不关：flock 随进程退出自动释放；cleanup 只清空内容，不删文件。 */
   return 0;
@@ -9648,6 +9659,10 @@ static void dump_cores(int update) {
 }
 
 int main(int argc, char **argv) {
+  if (argc > 1 && !strcmp(argv[1], "fas-check")) {
+    char mode[16];
+    return argc == 3 && fas_config(argv[2], NULL, NULL, mode) >= 0 ? 0 : 1;
+  }
   ovr_load();   /* 适配覆盖：只给后面"探测不到"那条路用，正常机器读不到这文件 */
   const char *cmd = argc > 1 ? argv[1] : "start";
 
@@ -10017,6 +10032,10 @@ int main(int argc, char **argv) {
     return 0;
   }
   if (!strcmp(cmd, "probe_min")) {
+    if (!access(FAS_SAVED, F_OK)) {
+      puts("FAS-rs 游戏会话中，暂不写入探测下限");
+      return 1;
+    }
     /* 下限探测：写一次 cpuinfo_min、立刻读回、再写回原值。 */
     load_cfg();
     struct policy p[MAX_POLICY];
@@ -10080,6 +10099,8 @@ int main(int argc, char **argv) {
   signal(SIGTERM, on_signal);
   signal(SIGHUP, SIG_IGN);
 
+  fas_restore();
+  unlink(FAS_STATUS);
   load_cfg();
   /* 先按账本把上次留下的离线大核拉回来，再探测 policy；否则 topology
      只剩小核，小核会被顶成 BIG。 */
@@ -10211,6 +10232,7 @@ int main(int argc, char **argv) {
       int verify = (++g_scr_check >= 60);
       if (verify) g_scr_check = 0;
       if (screen_is_off_now(verify)) {
+        fas_leave();
         enter_screen_off();
         missing_since = 0;
         publish_status();
@@ -10285,6 +10307,7 @@ int main(int argc, char **argv) {
       window_checked = 0;
     }
     int game = fg_rc == 0 && g_npkg && is_game(fg);
+    if (!game || strcmp(g_game, fg)) fas_leave();
     uint64_t cat_stamp0 = g_cat_stamp;
     load_app_categories();
     int cat_prev = g_cat_idx;
@@ -10371,12 +10394,14 @@ int main(int argc, char **argv) {
       /* 从别的应用切回同一个游戏也要重交一次：宽限期里状态可能还是
          game，但厂商/前台切换可能把上限或亲和性写回去了。 */
       if (strcmp(g_game, fg) || (fg_changed && !strcmp(g_state, "game"))) {
+        fas_leave();
         snprintf(g_game, sizeof g_game, "%s", fg);
         unlock_game();
       }
       game_cpuset_fix();
+      fas_game(fg);
       publish_status();
-      sleep(cfg.interval * 2);
+      fas_sleep(cfg.interval * 2);
       continue;
     }
 

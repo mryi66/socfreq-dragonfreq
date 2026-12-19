@@ -74,6 +74,9 @@ static void adapt_snapshot(struct adapt *a) {memset(a,0,sizeof *a);}
 #define boot_boost_active() 0
 #define adapt_cancel() ((void)0)
 #define game_cpuset_fix() ((void)0)
+#define fas_leave() ((void)0)
+#define fas_game(pkg) do { if (strcmp(g_reason,"game") || strcmp(g_state,"game") || strcmp(g_game,(pkg))) abort(); } while (0)
+#define fas_sleep(...) ((void)0)
 #define publish_status() ((void)0)
 #define big_offline_restore(...) ((void)0)
 #define dnd_engage() ((void)0)

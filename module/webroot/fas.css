@@ -1,0 +1,39 @@
+/* Keep the game scheduler inside DragonFreq's light/dark theme. */
+#fas-card .fas-line{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+#fas-card h2{margin-bottom:0}
+#fas-card small{font-size:12px;color:var(--mut);font-weight:500}
+#fas-card .hint{font-size:12px;line-height:1.6;margin:6px 0 11px}
+#fas-card .sw input:focus-visible+i{outline:2px solid var(--acc);outline-offset:3px}
+#fas-card .sw input:disabled+i{opacity:.5}
+#fas-modes button{min-height:37px;padding:7px 2px}
+#fas-status{margin:12px 0;font-size:12px;line-height:1.6;color:var(--mut)}
+#fas-status [role=status]{flex:1;min-width:0;overflow-wrap:anywhere}
+#fas-state{font-size:13px;color:var(--fg)}
+#fas-state::before{content:'';display:inline-block;width:7px;height:7px;border-radius:50%;
+  margin-right:6px;vertical-align:2px;background:var(--mut2)}
+#fas-state[data-state=active]::before{background:var(--ok)}
+#fas-state[data-state=starting]::before,#fas-state[data-state=waiting]::before,
+#fas-state[data-state=sampling]::before{background:var(--acc)}
+#fas-state[data-state=blocked],#fas-dirty{color:var(--warn)}
+#fas-state[data-state=error]{color:var(--err)}
+#fas-state[data-state=blocked]::before,#fas-state[data-state=error]::before{background:currentColor}
+#fas-live{white-space:pre-line;font-variant-numeric:tabular-nums}
+#fas-refresh,#fas-pick{font-size:12px;color:var(--acc-text);padding:10px 12px}
+#fas-card summary{min-height:42px}
+#fas-dirty{margin-left:auto}
+#fas-fields{border:none;min-width:0;font-size:13px}
+#fas-fields .fas-grid{display:grid;grid-template-columns:34px minmax(0,1fr) minmax(0,1fr) 56px;
+  gap:6px;align-items:center;text-align:center}
+#fas-fields .fas-head{color:var(--mut);font-size:12px}
+#fas-fields .fas-profile{padding:9px 0;border-bottom:1px solid var(--sf-line)}
+#fas-fields .fas-profile:last-child{border-bottom:0}
+#fas-fields input[type=number]{padding:10px 3px;text-align:center;min-width:0}
+#fas-fields input[type=number]:disabled{opacity:.5}
+#fas-fields .fas-extras{display:flex;align-items:center;color:var(--mut);font-size:12px;gap:10px;margin-top:5px}
+#fas-fields .fas-extras input{min-width:0;flex:1;font-size:13px}
+#fas-picker{max-height:200px;overflow:auto;overscroll-behavior:contain}
+#fas-picker button{display:block;width:100%;margin:4px 0;text-align:left;overflow-wrap:anywhere}
+#fas-picker small{display:block;margin-top:2px}
+#fas-games{min-height:88px;margin:0;display:block}
+#fas-fields .btns button{min-width:100px;padding:11px 6px}
+#fas-reset{width:100%;margin-top:10px}

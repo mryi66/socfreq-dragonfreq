@@ -50,5 +50,16 @@ SPDX-License-Identifier: `GPL-3.0-only`
 
 ## 四、第三方组件
 
+**FAS-rs 游戏调频引擎**
+
+Copyright 2023-2025, shadow3 (@shadow3aaa)
+
+- 引擎和四档参数、游戏帧率预设来自 [shadow3aaa/fas-rs v4.9.2](https://github.com/shadow3aaa/fas-rs/tree/0a98c9579cc4f0404f58abca88f2c2ac33b122d2)。使用[官方发布](https://github.com/shadow3aaa/fas-rs/releases/tag/v4.9.2)的未修改 ARM64 可执行文件。引擎依赖 [shadow3aaa/frame-analyzer-ebpf](https://github.com/shadow3aaa/frame-analyzer-ebpf/tree/741f922afbdc9f1aa919e95ae759977af9d89cce) 采集帧时间。
+- FAS-rs 与帧采集组件各自按 GNU GPL 第 3 版或后续版本授权。保留原始 `NOTICES` 和 `LICENSE`，仓库内见 `module/fas/`，模块 ZIP 内见 `fas/`。
+- 2026-12-19，mryi66 在龙频中增加游戏会话、频率保护与恢复、API v4 状态回调、配置和 WebUI 控件。集成版按 GNU GPL 第 3 版分发。
+- [发布页](https://github.com/mryi66/socfreq-dragonfreq/releases/tag/v2.5-beta6-dragonfreq-fas-rs-4.9.2)提供[对应源码包](https://github.com/mryi66/socfreq-dragonfreq/releases/download/v2.5-beta6-dragonfreq-fas-rs-4.9.2/socfreq-dragonfreq-fas-rs-4.9.2-source.zip)，包含龙频、FAS-rs、帧采集组件及构建脚本。
+
+**其他组件**
+
 项目内可能包含或引用其他开源组件（例如构建脚本、图标处理与测试工具），其版权与许可归各自作者所有，
 并保留在相应文件头部或依赖声明中。若某文件的头部声明与本文件不一致，以该文件头部为准。

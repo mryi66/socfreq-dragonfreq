@@ -1318,6 +1318,7 @@ html.lg-pause .beat{animation-play-state:paused}
 
 
 
+<link rel="stylesheet" href="fas.css">
 </head>
 <body>
 <div class="wrap">
@@ -1946,6 +1947,50 @@ html.lg-pause .beat{animation-play-state:paused}
       <button id="cat-undo-btn" onclick="catDiscard()" disabled>撤销修改</button>
     </div>
     <div class="list" id="cat-list"></div>
+  </div>
+
+  <div class="card" id="fas-card">
+    <div class="fas-line">
+      <h2><svg class="ico" viewBox="0 0 24 24"><path d="M3 9V5h4m10 0h4v4M3 15v4h4m10 0h4v-4M5 12h4l2-4 3 8 2-4h3"/></svg>FAS-rs <small>4.9.2</small></h2>
+      <label class="sw"><input type="checkbox" id="fas-enabled" aria-label="启用 FAS-rs 游戏调频" disabled><i></i></label>
+    </div>
+    <div class="hint">调频引擎来自 shadow3aaa/fas-rs。仅对白名单中的 64 位前台游戏生效，按帧时间调整 CPU 频率。需 Android 12+、内核 5.8+ 和 eBPF，请勿同时启用独立调度模块。</div>
+    <div class="seg fill" id="fas-modes" role="group" aria-label="FAS-rs 调度档位">
+      <button type="button" data-mode="powersave" disabled>省电</button>
+      <button type="button" data-mode="balance" disabled>平衡</button>
+      <button type="button" data-mode="performance" disabled>性能</button>
+      <button type="button" data-mode="fast" disabled>极速</button>
+    </div>
+    <div class="fas-line" id="fas-status">
+      <div role="status">
+        <b id="fas-state">正在读取</b>
+        <div id="fas-reason"></div>
+        <div id="fas-live"></div>
+      </div>
+      <button type="button" id="fas-refresh">刷新状态</button>
+    </div>
+    <details class="more" id="fas-more">
+      <summary>高级设置 · 温控与帧率 <b id="fas-dirty" hidden>未保存</b></summary>
+      <fieldset id="fas-fields" disabled>
+        <div class="hint">容许掉帧以 60 FPS 为基准，范围 0–10，随目标帧率等比例调整。超过核心温度阈值（45–105 °C）时，FAS-rs 会下调目标帧率。</div>
+        <div class="fas-grid fas-head" aria-hidden="true"><span>档位</span><span>容许掉帧</span><span>温度 °C</span><span>温控</span></div>
+        <div id="fas-profiles"></div>
+        <div class="hint">每档可填最多 16 组「帧率:容许掉帧」，如 90:1,120:0.5。指定值直接生效，不再按比例调整。</div>
+        <div class="fas-line">
+          <label for="fas-games"><b>游戏目标帧率</b></label>
+          <button type="button" id="fas-pick" aria-expanded="false" aria-controls="fas-picker">从白名单选择</button>
+        </div>
+        <div id="fas-picker" hidden></div>
+        <div class="hint">每行一个包名，等号后填 1–16 个帧率（15–360 FPS）。未配置时自动匹配 30、45、60、90、120、144 FPS。这里只设置目标，游戏仍需加入下方白名单。</div>
+        <textarea id="fas-games" class="conf-io" rows="3" placeholder="com.example.game=30,60,90" spellcheck="false"
+                  autocomplete="off" autocorrect="off" autocapitalize="off"></textarea>
+        <div class="btns">
+          <button type="button" class="pri" id="fas-save">保存高级设置</button>
+          <button type="button" id="fas-undo">撤销修改</button>
+        </div>
+      </fieldset>
+      <button type="button" class="dan" id="fas-reset">恢复 FAS-rs 默认设置</button>
+    </details>
   </div>
 
   <div class="card">
@@ -5754,6 +5799,7 @@ function go(p, opts){
     if(p==='func') loadCores();
     if(p==='game'){
       if(!navFresh('game')){ loadGames(); loadSuggest(); loadModes(); loadCategories(); markNav('game'); }
+      if(window.refreshDragonFas) window.refreshDragonFas();
     }
     if((p==='doze'||p==='exempt') && !navFresh('ds')){ loadDs(true); markNav('ds'); }
     if(p==='about'){ loadAbout(); loadOvr(); }
@@ -6148,5 +6194,6 @@ try{
 
 })();
 </script>
+<script src="fas.js"></script>
 </body>
 </html>

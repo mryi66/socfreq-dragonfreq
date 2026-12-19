@@ -1,5 +1,21 @@
 # 文件来源与发布差异
 
+## 2026-12-19 · FAS-rs 4.9.2 集成版
+
+- 基于[异步回读与退避修复版](https://github.com/mryi66/socfreq-dragonfreq/tree/29e2547f041bbd6b8287070e20bf6499f93c18b3)。模块 ID 为 `soc_freqcap`，版本码由 25014 升至 25015。沿用公开仓库的分发方式，不包含赞赏卡片和其他项目的自动更新地址。
+- 游戏调频功能来自 shadow3（@shadow3aaa）等贡献者的 [FAS-rs v4.9.2](https://github.com/shadow3aaa/fas-rs/tree/0a98c9579cc4f0404f58abca88f2c2ac33b122d2)。[官方 fas-rs.zip](https://github.com/shadow3aaa/fas-rs/releases/download/v4.9.2/fas-rs.zip) 的 SHA-256 为 `331b582f783d7b1e0b3ab648d8b3963db550458687767c9892be934eb7cba93b`。其中的 ARM64 可执行文件原样放在 `module/fas/fas-rs`，保留上游的 `LICENSE` 和 `NOTICES`。
+- 四档参数及 11 款游戏预设根据上游 [games.toml](https://github.com/shadow3aaa/fas-rs/blob/0a98c9579cc4f0404f58abca88f2c2ac33b122d2/module/games.toml) 转换为龙频配置。帧时间采集依赖由 [Cargo.toml](https://github.com/shadow3aaa/fas-rs/blob/0a98c9579cc4f0404f58abca88f2c2ac33b122d2/Cargo.toml) 固定到 [frame-analyzer-ebpf@741f922](https://github.com/shadow3aaa/frame-analyzer-ebpf/tree/741f922afbdc9f1aa919e95ae759977af9d89cce)。
+- 龙频的集成代码在 `src/socfreqd.c` 和 `src/fas_*.h`，包括会话管理、参数转译、私有挂载、频点保护和退出恢复。状态来自 `module/fas/dragon.lua` 的 API v4 回调。安装及配置入口在 `module/customize.sh` 和 `module/webroot/`。不运行独立版的开机脚本。
+- [本次发布](https://github.com/mryi66/socfreq-dragonfreq/releases/tag/v2.5-beta6-dragonfreq-fas-rs-4.9.2)的 `-source.zip` 包含龙频、FAS-rs 和 frame-analyzer-ebpf 的对应源码。使用 Zig 0.17.1 构建守护程序。安装包的两个程序与真机验证版本逐字节一致。
+
+| 文件 | SHA-256 |
+| --- | --- |
+| `socfreq-dragonfreq-fas-rs-4.9.2-arm64.zip` | `187371781c1a6a2e047aa996565a2b9690e2923d8569d13817f679b46ac89d46` |
+| `socfreqd` | `8080e8261756ff1f9903d123afa40feefda2134f208cfa6a32fc4aca3d965ca1` |
+| `fas/fas-rs` | `d56dbaa1380665007235628ea85ca859e58d6e14892a5757f37508450f8c0241` |
+
+## 历史版本 · 截至异步回读与退避修复版
+
 - 版本沿革：本项目是 Soc-Freqcap 的二改融合版，融合了 2.3 正式版的日用方案与 2.5 Beta 6（2.5B6）的深睡功能，后由 [mryi66](https://github.com/mryi66) 修复了部分 Bug。
 - 输入：`Soc智能龙频_游戏前台交还修复.zip`，SHA-256 `333122f4273a245757a74fd96be57b562ce95fe04c672e94a06ae04bbdb4d176`，模块版本 V2.5 Beta6 (`25014`)。
 - 上游对照：[Mess1on/Soc-Freqcap@3c96813](https://github.com/Mess1on/Soc-Freqcap/tree/3c9681321281d8c557fe490e3651cd82030c79ff)。输入 ZIP 的 37 个文件中，31 个与该提交同路径 blob 完全一致。其余为 `customize.sh`、`module.prop`、`socfreq.conf`、`socfreqd`、`webroot/api.sh` 和 `webroot/index.html`。字节差异不等同于历史基线或授权证明；上游许可变更的生效范围见原 `NOTICE.md`。

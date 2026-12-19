@@ -1876,17 +1876,54 @@ cmd_reset_all() {
   printf 'OK reset_all\n'
 }
 
+fas_get() {
+  _fc="$DATA/fas.conf"
+  [ -f "$_fc" ] || _fc="$ROOT/fas/default.conf"
+  # 仅返回已知配置字段，运行状态来自守护的内存盘快照。
+  awk '/^(enabled|mode|powersave|balance|performance|fast|game\.[A-Za-z0-9_.]+)=/ {sub(/\r$/, ""); print}' "$_fc"
+  if ! grep -q '^enabled=1' "$_fc"; then
+    printf 'state=off\nreason=沿用龙频原有游戏交权策略\n'
+  elif [ -e "$PAUSE" ] || [ -e "$SAFEMODE" ] || [ -e "$ROOT/remove" ] || [ -e "$ROOT/disable" ]; then
+    printf 'state=idle\nreason=龙频已暂停或停用\n'
+  elif [ ! -x "$ROOT/fas/fas-rs" ]; then
+    printf 'state=blocked\nreason=未找到可执行的 FAS-rs 引擎\n'
+  elif [ -s /dev/soc_freqcap/fas.status ]; then
+    cat /dev/soc_freqcap/fas.status
+  else
+    printf 'state=idle\nreason=等待龙频识别白名单游戏\n'
+    if [ -s /dev/soc_freqcap/fas.last ]; then cat /dev/soc_freqcap/fas.last; fi
+  fi
+}
+
+fas_save() {
+  _tmp="$DATA/.fas.conf.$$"
+  if [ "$1" = fas_reset ]; then
+    cp "$ROOT/fas/default.conf" "$_tmp" || return 1
+  else
+    printf '%s\n' "$2" > "$_tmp" || return 1
+  fi
+  if chmod 0600 "$_tmp" && "$BIN" fas-check "$_tmp" && mv -f "$_tmp" "$DATA/fas.conf"; then
+    echo OK
+  else
+    rm -f "$_tmp"
+    echo 'E/FAS 配置无效或无法保存，请检查包名、帧率和温控参数' >&2
+    return 1
+  fi
+}
+
 # 分发
 # 所有会改配置/名单/系统状态的入口共用一把锁，覆盖整个读改写过程。
 case "${1:-}" in
   conf_set|conf_set_many|conf_import_many|preset_apply|games_add|games_del|\
   modes_set|modes_del|cat_set|cat_move|reset_all|pkg|ovr_clear|ds_set|\
-  ds_white_add|ds_white_del|start|stop|restart|pause|resume|safemode_off)
+  fas_set|fas_reset|ds_white_add|ds_white_del|start|stop|restart|pause|resume|safemode_off)
     api_write_lock ;;
 esac
 
 case "${1:-}" in
   ping)       cmd_ping ;;
+  fas_get)    fas_get ;;
+  fas_set|fas_reset) fas_save "$1" "${2:-}" ;;
   status)     st_status ;;
   log)        st_log "${2:-}" ;;
   logs)       shift; cmd_logs "$@" ;;

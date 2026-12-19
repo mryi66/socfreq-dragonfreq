@@ -91,6 +91,7 @@ ui_print " "
 # 权限
 set_perm_recursive "$MODPATH" 0 0 0755 0644
 set_perm "$MODPATH/socfreqd"       0 0 0755
+set_perm "$MODPATH/fas/fas-rs"     0 0 0755
 set_perm "$MODPATH/service.sh"     0 0 0755
 set_perm "$MODPATH/action.sh"      0 0 0755
 set_perm "$MODPATH/post-fs-data.sh" 0 0 0755
@@ -141,6 +142,13 @@ if [ ! -d "$DATA/run" ]; then
   abort
 fi
 ui_print "  配置目录：$DATA"
+if [ ! -f "$DATA/fas.conf" ]; then
+  cp "$MODPATH/fas/default.conf" "$DATA/fas.conf" && chmod 0600 "$DATA/fas.conf"
+fi
+ui_print "  FAS-rs 4.9.2：在 WebUI → 应用 中开启，升级保留原设置"
+if [ -d /data/adb/modules/fas_rs ] || [ -d /data/adb/ap/modules/fas_rs ]; then
+  ui_print "  检测到独立 FAS-rs，请勿与内置调度同时使用"
+fi
 
 # A - B。BusyBox/toybox 的 `grep -f 空文件` 返回 1 且不输出任何行，
 # 首次装机（升级基准为空）会把所有内置项静默丢掉；这里显式处理空集合。

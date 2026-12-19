@@ -1,4 +1,5 @@
 import argparse
+import hashlib
 import os
 from pathlib import Path
 import shutil
@@ -14,7 +15,7 @@ SHIM = ROOT / 'tools' / 'musl_shim'
 ZLIB = ROOT / 'third_party' / 'zlib'
 EXECUTABLES = {
     'action.sh', 'customize.sh', 'post-fs-data.sh', 'service.sh', 'uninstall.sh',
-    'scripts/deep_sleep.sh', 'scripts/hotinstall.sh', 'webroot/api.sh', 'socfreqd',
+    'scripts/deep_sleep.sh', 'scripts/hotinstall.sh', 'webroot/api.sh', 'socfreqd', 'fas/fas-rs',
 }
 
 
@@ -31,6 +32,9 @@ def main():
     cli.add_argument('--zig', default=os.environ.get('ZIG', 'zig'))
     cli.add_argument('--out', type=Path, default=ROOT / 'dist')
     args = cli.parse_args()
+    engine = MODULE / 'fas/fas-rs'
+    if hashlib.sha256(engine.read_bytes()).hexdigest() != 'd56dbaa1380665007235628ea85ca859e58d6e14892a5757f37508450f8c0241':
+        cli.error('Expected unmodified fas-rs 4.9.2 ARM64 binary')
     zig = shutil.which(args.zig)
     if not zig:
         cli.error('Zig not found; provide --zig with its executable path.')
@@ -57,7 +61,7 @@ def main():
         run('-static', '-s', '-Wl,-z,max-page-size=16384', '-I', SHIM, '-I', ZLIB,
             SRC / 'socfreqd.c', SRC / 'icon.c', SRC / 'appinfo.c', SRC / 'adapt.c',
             SHIM / 'prop_shim.c', *objects, SRC / 'log_tz.c', tz, '-o', exe)
-        package = tmp / 'socfreq-dragonfreq-arm64-review.zip'
+        package = tmp / 'socfreq-dragonfreq-fas-rs-4.9.2-arm64.zip'
         with ZipFile(package, 'w') as z:
             for path in sorted(MODULE.rglob('*')):
                 if path.is_file():

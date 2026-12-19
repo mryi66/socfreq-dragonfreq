@@ -1,6 +1,6 @@
 id=soc_freqcap
 name=Soc智能龙频
-version=V2.5 Beta6
-versionCode=25014
+version=V2.5 Beta6 + FAS-rs 4.9.2
+versionCode=25015
 author=Soc龙神
-description=基于梦笙与 Ktwo 的 Soc 智能限频，融合 2.3 日用与 2.5 深睡，包含游戏前台交还修复。
+description=基于梦笙与 Ktwo 的 Soc 智能限频，融合 2.3 日用与 2.5 深睡。可在 WebUI → 应用 开启游戏调频，使用 shadow3aaa/fas-rs 4.9.2 引擎。
